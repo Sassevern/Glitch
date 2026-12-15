@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { IconImage, IconRotate } from "./icons";
 
 export interface CropResult {
@@ -118,8 +119,20 @@ export default function ImageCropper({
   };
 
   const confirm = async () => {
-    if (!img) return;
+    if (!img || busy) return;
     setBusy(true);
+    try {
+      const r = renderCrop();
+      onConfirm({ blob: await r.blob, dataUrl: r.dataUrl });
+    } catch (e) {
+      console.error("Falha ao recortar a imagem", e);
+      setBusy(false);
+      alert("Não foi possível processar a imagem: " + (e instanceof Error ? e.message : String(e)));
+    }
+  };
+
+  const renderCrop = () => {
+    if (!img) throw new Error("Imagem não carregada");
     const outW = Math.round(outputWidth);
     const outH = Math.round(outputWidth / aspect);
     const cv = document.createElement("canvas");
@@ -134,8 +147,10 @@ export default function ImageCropper({
     const sx = img.naturalWidth / 2 + (-cw / 2 - off.x) / scale;
     const sy = img.naturalHeight / 2 + (-ch / 2 - off.y) / scale;
     ctx.drawImage(img, sx, sy, cw / scale, ch / scale, 0, 0, outW, outH);
-    const blob = await new Promise<Blob>((res) => cv.toBlob((b) => res(b!), mime, quality));
-    onConfirm({ blob, dataUrl: cv.toDataURL(mime, quality) });
+    const blob = new Promise<Blob>((res, rej) =>
+      cv.toBlob((b) => (b ? res(b) : rej(new Error("O navegador não conseguiu gerar a imagem."))), mime, quality),
+    );
+    return { blob, dataUrl: cv.toDataURL(mime, quality) };
   };
 
   const useOriginal = async () => {
@@ -158,7 +173,9 @@ export default function ImageCropper({
     return () => window.removeEventListener("keydown", k, true);
   }, [onCancel]);
 
-  return (
+  // Renderizado direto no <body>: assim o editor não herda estilos de quem o abriu
+  // (ex.: `pointer-events: none` da linha do avatar, que deixava os botões sem clique).
+  return createPortal(
     <div className="modal-backdrop cropper-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onCancel()}>
       <div className="modal cropper-modal">
         <h2>{title}</h2>
@@ -230,7 +247,8 @@ export default function ImageCropper({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
